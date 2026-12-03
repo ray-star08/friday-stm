@@ -65,7 +65,7 @@ import kotlin.math.roundToInt
  *   request ([ensureOsmdroidConfigured]); previously it was set in an async
  *   effect after the tiles had already 403'd, leaving a permanent grey grid.
  * - Tile theme only switches when the theme actually flips (no flicker), via
- *   [applyFridayTheme]: HOT tiles + [OsmDarkColorFilter] in dark mode (the
+ *   [applyFridayTheme]: OSM tiles + [OsmDarkColorFilter] in dark mode (the
  *   hosted CARTO dark basemap is not used — it now requires an API key).
  * - GPS ticks only invalidate when the fix moved > [MOVE_THRESHOLD_M], so
  *   panning no longer jitters every second.

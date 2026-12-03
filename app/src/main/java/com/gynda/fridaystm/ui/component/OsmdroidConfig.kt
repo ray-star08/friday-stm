@@ -84,29 +84,25 @@ fun zoomForRadius(radiusMeter: Int): Double = when {
 }
 
 /**
- * Humanitarian OpenStreetMap TileSource: modern pastel light style, 100% free,
- * no API key. The **only** raster source FridaySTM ships: the light theme uses
- * it directly, the dark theme derives its look locally via [OsmDarkColorFilter].
+ * OpenStreetMap standard raster tile source: the only raster source FridaySTM
+ * ships. The light theme uses it directly; the dark theme derives its look
+ * locally via [OsmDarkColorFilter].
  *
- * Why no hosted dark basemap: the previous CARTO `basemaps.cartocdn.com` source
- * now answers every tile with an "API KEY REQUIRED" watermark (verified
- * 2026-11), and the keyless alternatives (Esri World Dark Gray Canvas) serve
- * "Map data not yet available" at the z17+ zooms the mini-map uses.
+ * Why not the prettier pastel HOT style (`a/b/c.tile.openstreetmap.fr`): from
+ * the school/demo networks that cluster resolves IPv6-only and times out
+ * (verified 2026-11-27), leaving every map surface a grey grid. The standard
+ * tile server is reachable and answers 200 with the same 256px XYZ scheme.
  */
-val OsmHot = XYTileSource(
-    "OsmHot",
+val OsmStandard = XYTileSource(
+    "OsmStandard",
     0, 19, 256, ".png",
-    arrayOf(
-        "https://a.tile.openstreetmap.fr/hot/",
-        "https://b.tile.openstreetmap.fr/hot/",
-        "https://c.tile.openstreetmap.fr/hot/"
-    ),
-    "© OpenStreetMap contributors, Tiles courtesy of Humanitarian OpenStreetMap Team"
+    arrayOf("https://tile.openstreetmap.org/"),
+    "© OpenStreetMap contributors"
 )
 
 /**
  * Dark theme tile filter: the standard `invert(1) hue-rotate(180deg)` matrix,
- * pre-multiplied into one ColorMatrix and verified against a real HOT tile
+ * pre-multiplied into one ColorMatrix and verified against a real OSM tile
  * (dark near-black land, legible light labels, warm main-road band).
  */
 val OsmDarkColorFilter = ColorMatrixColorFilter(
@@ -121,20 +117,20 @@ val OsmDarkColorFilter = ColorMatrixColorFilter(
 )
 
 /**
- * Applies the shared FridaySTM map look: HOT tiles + the dark filter when
+ * Applies the shared FridaySTM map look: OSM tiles + the dark filter when
  * [isDark]. Idempotent and cheap — safe to call on every recomposition; the
  * tile source is only reassigned when it actually differs.
  */
 fun MapView.applyFridayTheme(isDark: Boolean) {
-    if (tileProvider?.tileSource !== OsmHot) {
-        setTileSource(OsmHot)
+    if (tileProvider?.tileSource !== OsmStandard) {
+        setTileSource(OsmStandard)
     }
     overlayManager?.tilesOverlay?.setColorFilter(if (isDark) OsmDarkColorFilter else null)
     invalidate()
 }
 
 /** Attribution line drawn on every map (OSM licence requirement). */
-const val MAP_ATTRIBUTION = "© OpenStreetMap · HOT"
+const val MAP_ATTRIBUTION = "© OpenStreetMap"
 
 /**
  * Blue-dot "my location" icon: primary fill, white ring, soft halo.
