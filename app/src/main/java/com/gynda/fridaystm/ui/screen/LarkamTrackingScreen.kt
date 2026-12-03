@@ -1,5 +1,9 @@
 package com.gynda.fridaystm.ui.screen
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.WindowManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.Card
@@ -26,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +82,13 @@ fun LarkamTrackingScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    // A sleeping screen is how a tracked run silently dies on MIUI: hold the
+    // screen awake the whole time this route is visible.
+    val activity = remember(context) { context.findActivity() }
+    DisposableEffect(activity) {
+        activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose { activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
     val saveSuccessMessage = stringResource(R.string.larkam_save_success)
     LaunchedEffect(state.status) {
         if (state.status == RunStatus.Saved) {
@@ -150,6 +162,9 @@ private fun LarkamContent(
             }
 
             RunStatus.Running -> Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                if (state.gpsWaiting) {
+                    CenterHint(stringResource(R.string.larkam_gps_waiting))
+                }
                 Button(onClick = onPause, modifier = Modifier.fillMaxWidth()) {
                     Text("Jeda")
                 }
@@ -475,6 +490,16 @@ private const val FOLLOW_THRESHOLD_M = 8.0
 
 /** School area fallback so an empty trail never opens on the Atlantic (0,0). */
 private val DEFAULT_CENTER = GeoPoint(-6.875, 107.54)
+
+/** Unwraps the Activity from a (possibly wrapped) composition context. */
+private fun Context.findActivity(): Activity? {
+    var ctx: Context? = this
+    while (ctx is ContextWrapper) {
+        if (ctx is Activity) return ctx
+        ctx = ctx.baseContext
+    }
+    return null
+}
 
 @Preview(showBackground = true, name = "Larkam · Idle")
 @Composable

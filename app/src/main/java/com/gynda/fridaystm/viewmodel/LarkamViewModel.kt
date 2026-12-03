@@ -58,6 +58,7 @@ class LarkamViewModel(
     private var observedUid: String? = authRepository.currentUid
     private var authGeneration = 0L
     private var trackingJob: Job? = null
+    private var clockJob: Job? = null
     private var startTime: LocalDateTime? = null
     private var lastPoint: RunPoint? = null
     private var startElapsedMillis: Long? = null
@@ -97,7 +98,7 @@ class LarkamViewModel(
                 user.role !in setOf("student", "class_rep") ||
                 com.gynda.fridaystm.domain.resolvePhase(timeProvider.now()) != com.gynda.fridaystm.domain.FridayPhase.PEMBIASAAN
             ) {
-                _uiState.value = LarkamUiState(status = RunStatus.Error(R.string.submit_error_generic))
+                _uiState.value = LarkamUiState(status = RunStatus.Error(R.string.larkam_start_blocked))
                 return@launch
             }
             finishedIntent = null
@@ -107,21 +108,15 @@ class LarkamViewModel(
             totalPausedMillis = 0
             pauseElapsedMillis = null
             lastPoint = null
-            _uiState.value = LarkamUiState(status = RunStatus.Running)
-            trackingJob = viewModelScope.launch {
-                while (isActive) {
-                    tick()
-                    delay(pollIntervalMs)
-                }
-            }
+            _uiState.value = LarkamUiState(status = RunStatus.Running, gpsWaiting = true)
+            launchTracking()
         }
     }
 
     /** Pause tracking — keeps path/distance, freezes timer. */
     fun onPause() {
         if (_uiState.value.status != RunStatus.Running) return
-        trackingJob?.cancel()
-        trackingJob = null
+        cancelTracking()
         val elapsedNow = elapsedTimeSource.elapsedMillis()
         _uiState.value = _uiState.value.copy(elapsedSec = elapsedAt(elapsedNow))
         pauseElapsedMillis = elapsedNow
@@ -137,19 +132,14 @@ class LarkamViewModel(
         }
         pauseElapsedMillis = null
         _uiState.value = _uiState.value.copy(status = RunStatus.Running)
-        trackingJob = viewModelScope.launch {
-            while (isActive) {
-                tick()
-                delay(pollIntervalMs)
-            }
-        }
+        launchTracking()
     }
 
     /** Finish tracking — transitions to FINISHED and then persists. */
     fun onFinish() {
         val snapshot = _uiState.value
         if (snapshot.status != RunStatus.Running && snapshot.status != RunStatus.Paused) return
-        trackingJob?.cancel()
+        cancelTracking()
         if (!validRunOwnerAndTime()) { invalidateRun(); return }
         val finished = snapshot.copy(elapsedSec = elapsedAt(elapsedTimeSource.elapsedMillis()), status = RunStatus.Finished)
         _uiState.value = finished
@@ -169,7 +159,8 @@ class LarkamViewModel(
         if (_uiState.value.status != RunStatus.Running || !validRunOwnerAndTime()) return
         val cur = _uiState.value
         if (fix == null) {
-            _uiState.value = cur.copy(elapsedSec = elapsed) // still advance the clock
+            // Still advance the clock, but tell the UI we are hunting for a fix.
+            _uiState.value = cur.copy(elapsedSec = elapsed, gpsWaiting = true)
             return
         }
         val prev = lastPoint
@@ -184,10 +175,45 @@ class LarkamViewModel(
                 elapsedSec = elapsed,
                 distanceMeters = cur.distanceMeters + added,
                 path = cur.path + point,
+                gpsWaiting = false,
             )
         } else {
-            _uiState.value = cur.copy(elapsedSec = elapsed)
+            _uiState.value = cur.copy(elapsedSec = elapsed, gpsWaiting = false)
         }
+    }
+
+    /**
+     * Starts both tracking loops: the GPS poll (every [pollIntervalMs]) and the
+     * UI clock (every [CLOCK_TICK_MS]) so the visible timer moves each second
+     * even between fixes.
+     */
+    private fun launchTracking() {
+        trackingJob = viewModelScope.launch {
+            while (isActive) {
+                tick()
+                delay(pollIntervalMs)
+            }
+        }
+        clockJob = viewModelScope.launch {
+            while (isActive) {
+                refreshClock()
+                delay(CLOCK_TICK_MS)
+            }
+        }
+    }
+
+    /** Cancels both tracking loops; every run-state transition funnels through here. */
+    private fun cancelTracking() {
+        trackingJob?.cancel()
+        trackingJob = null
+        clockJob?.cancel()
+        clockJob = null
+    }
+
+    /** Advances the visible timer between GPS polls. */
+    private fun refreshClock() {
+        if (startTime == null || _uiState.value.status != RunStatus.Running) return
+        _uiState.value = _uiState.value.copy(elapsedSec = elapsedAt(elapsedTimeSource.elapsedMillis()))
     }
 
     /** Calculates distance using Android Location.distanceBetween (spec compliant) with haversine fallback for JVM tests. */
@@ -212,7 +238,7 @@ class LarkamViewModel(
             invalidateRun()
             return
         }
-        trackingJob?.cancel()
+        cancelTracking()
         val finalElapsed = if (snapshot.status == RunStatus.Finished) snapshot.elapsedSec
             else elapsedAt(elapsedTimeSource.elapsedMillis())
         val finalSnapshot = snapshot.copy(elapsedSec = finalElapsed, status = RunStatus.Saving)
@@ -260,7 +286,7 @@ class LarkamViewModel(
 
     private fun invalidateRun() {
         startingJob?.cancel()
-        trackingJob?.cancel()
+        cancelTracking()
         finishedIntent = null
         runOwner = null
         startTime = null
@@ -275,6 +301,9 @@ class LarkamViewModel(
         // ponytail: fixed 3s poll — good enough for a campus jog; make it adaptive
         // (speed-based) only if battery/precision becomes a real complaint.
         private const val DEFAULT_POLL_MS = 3_000L
+
+        /** UI clock cadence: refresh the visible timer each second between GPS fixes. */
+        private const val CLOCK_TICK_MS = 1_000L
 
         /**
          * Minimum displacement (m) per tick that extends the trail. Below this
@@ -317,12 +346,14 @@ sealed interface RunStatus {
  * @property elapsedSec whole seconds since start (paused time excluded).
  * @property distanceMeters accumulated distance via Location.distanceBetween.
  * @property path fixes so far, for the map polyline.
+ * @property gpsWaiting true while running but no usable fix has arrived yet.
  */
 data class LarkamUiState(
     val status: RunStatus = RunStatus.Idle,
     val elapsedSec: Long = 0,
     val distanceMeters: Double = 0.0,
     val path: List<RunPoint> = emptyList(),
+    val gpsWaiting: Boolean = false,
 ) {
     /** Distance in KM with 2 decimals for display. */
     val distanceKm: Double get() = distanceMeters / 1000.0

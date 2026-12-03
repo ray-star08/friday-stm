@@ -198,6 +198,8 @@
     <string name="larkam_done">Selesai</string>
     <string name="larkam_save_success">Aktivitas lari berhasil disimpan</string>
     <string name="larkam_hint">Tekan Mulai lalu berlari; jarak &amp; durasi terhitung otomatis.</string>
+    <string name="larkam_gps_waiting">Mencari sinyal GPS…</string>
+    <string name="larkam_start_blocked">Larkam hanya bisa dimulai oleh siswa saat Pembiasaan Jumat (06.30–08.00).</string>
     <string name="cd_larkam_map">Peta rute lari</string>
 
     <!-- Pengajuan Izin / Sakit (izin_records + Storage permits/) -->

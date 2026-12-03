@@ -15,6 +15,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -79,6 +80,7 @@ class LarkamViewModelTest {
         runCurrent()
         assertEquals(2, vm.uiState.value.path.size)
         assertTrue(vm.uiState.value.distanceMeters > 50.0)
+        assertFalse("a fresh fix clears the waiting state", vm.uiState.value.gpsWaiting)
 
         // A mock fix must be ignored (fake-GPS, SKILL.md §8).
         val beforeMock = vm.uiState.value.distanceMeters
@@ -170,6 +172,7 @@ class LarkamViewModelTest {
         assertEquals(10L, s.elapsedSec) // clock advanced
         assertEquals(0.0, s.distanceMeters, 0.001) // but no point to measure from
         assertTrue(s.path.isEmpty())
+        assertTrue("no fix yet → still waiting", s.gpsWaiting)
 
         vm.onStop()
         runCurrent()
@@ -189,7 +192,8 @@ class LarkamViewModelTest {
         vm.onStop()
         runCurrent()
 
-        assertEquals(RunStatus.Error(R.string.submit_error_generic), vm.uiState.value.status)
+        // onStart itself rejected the run; no tracking ever began.
+        assertEquals(RunStatus.Error(R.string.larkam_start_blocked), vm.uiState.value.status)
         assertTrue("no user → no write", repo.logged.isEmpty())
     }
 
@@ -214,5 +218,42 @@ class LarkamViewModelTest {
         assertEquals(0L, s.elapsedSec)
         assertEquals(0.0, s.distanceMeters, 0.001)
         assertTrue(s.path.isEmpty())
+    }
+
+    @Test fun `the visible timer advances each second between GPS polls`() = runTest(dispatcher) {
+        val time = FakeTimeProvider(start)
+        val location = FakeLocationProvider(LocationFix(-6.870, 107.540, isMock = false))
+        val vm = LarkamViewModel(
+            timeProvider = time,
+            authRepository = FakeAuthRepository(profiles = mapOf(student.uid to student), initialUid = student.uid),
+            locationProvider = location,
+            larkamRepository = FakeLarkamRepository(),
+            pollIntervalMs = 60_000L, // GPS poll far away: only the clock can move the timer
+            elapsedTimeSource = com.gynda.fridaystm.util.ElapsedTimeSource { java.time.Duration.between(start, time.now()).toMillis() },
+        )
+
+        vm.onStart()
+        runCurrent() // seeds the first point, timer at 0
+        time.set(start.plusSeconds(2))
+        advanceTimeBy(1_000) // one clock tick — no GPS poll due yet
+        runCurrent()
+
+        assertEquals(2L, vm.uiState.value.elapsedSec)
+        assertEquals(1, vm.uiState.value.path.size)
+
+        vm.onStop()
+        runCurrent()
+    }
+
+    @Test fun `start outside pembiasaan reports the specific block reason`() = runTest(dispatcher) {
+        // Friday, 10:00 — after the checkout window; the start gate must explain itself.
+        val time = FakeTimeProvider(LocalDateTime.of(2026, 8, 14, 10, 0))
+        val vm = viewModel(time, FakeLocationProvider(LocationFix(-6.870, 107.540, isMock = false)), FakeLarkamRepository())
+
+        vm.onStart()
+        runCurrent()
+
+        assertEquals(RunStatus.Error(R.string.larkam_start_blocked), vm.uiState.value.status)
+        assertTrue(vm.uiState.value.path.isEmpty())
     }
 }
