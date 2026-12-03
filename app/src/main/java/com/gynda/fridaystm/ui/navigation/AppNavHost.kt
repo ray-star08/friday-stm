@@ -237,7 +237,8 @@ fun AppNavHost(
             }
             val intent = remember(entry) { tracker?.captureIntent()?.takeIf { it.captureId == entry.arguments?.getString("captureId") } }
             androidx.activity.compose.BackHandler {
-                tracker?.onCancelCapture()
+                // Cancelling the selfie keeps the finished run: back to the tracker
+                // where "Selfie Sekarang" / "Simpan Tanpa Selfie" stay available.
                 navController.popBackStack()
             }
             PresensiCameraScreen(
@@ -248,6 +249,7 @@ fun AppNavHost(
                     tracker?.onCancelCapture()
                     navController.popBackStack(Routes.Home.route, inclusive = false)
                 },
+                onDismissNavigateBack = { navController.popBackStack() },
             )
         }
 

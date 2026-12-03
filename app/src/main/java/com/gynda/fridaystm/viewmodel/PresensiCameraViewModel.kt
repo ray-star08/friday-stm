@@ -56,12 +56,15 @@ class PresensiCameraViewModel(
                 )) { "Foto kegiatan hanya tersedia pada Jumat 06:30–08:30 WIB" }
                 val fix = locationProvider.currentLocation().getOrThrow()
                 check(!fix.isMock) { "Lokasi palsu terdeteksi" }
-                check(isWithinSchoolRadius(fix.lat, fix.lng)) { "Di luar area sekolah" }
                 val intent = if (requiresLarkamIntent) {
                     checkNotNull(larkamIntent) { "Sesi Larkam hilang. Kembali ke pelacak dan mulai ulang." }.also {
                         check(it.ownerUid == uid && it.date == captureTime.toLocalDate()) { "Sesi Larkam tidak sesuai akun/tanggal" }
                     }
                 } else null
+                // A Larkam run ends wherever the student stops running (route + stats
+                // are the evidence); every other presensi photo still needs an
+                // inside-the-fence fix.
+                if (intent == null) check(isWithinSchoolRadius(fix.lat, fix.lng)) { "Di luar area sekolah" }
                 val draft = CaptureDraft(
                     captureId = UUID.randomUUID().toString(), userId = uid,
                     timestamp = captureTime, lat = fix.lat, lng = fix.lng,

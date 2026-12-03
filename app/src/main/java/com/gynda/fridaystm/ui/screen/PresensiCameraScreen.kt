@@ -89,6 +89,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun PresensiCameraScreen(
     onSuccessNavigateBack: () -> Unit,
+    onDismissNavigateBack: () -> Unit = onSuccessNavigateBack,
     modifier: Modifier = Modifier,
     larkamIntent: com.gynda.fridaystm.util.LarkamCaptureIntent? = null,
     requiresLarkamIntent: Boolean = false,
@@ -229,6 +230,7 @@ fun PresensiCameraScreen(
                 uiState = uiState,
                 onImageProxy = { viewModel.onPhotoCaptured(com.gynda.fridaystm.util.CameraCapturedPhoto(it)) },
                 onCameraError = viewModel::onCameraError,
+                allowOutsideGeofence = larkamIntent != null,
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -237,7 +239,7 @@ fun PresensiCameraScreen(
         // discoverable — every screen keeps a visible way out.
         if (hasAllPermissions && uiState !is PresensiCameraUiState.Loading) {
             FilledTonalIconButton(
-                onClick = onSuccessNavigateBack,
+                onClick = onDismissNavigateBack,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(Spacing.s16),
@@ -328,6 +330,7 @@ private fun CameraPreviewWithShutter(
     uiState: PresensiCameraUiState,
     onImageProxy: (ImageProxy) -> Unit,
     onCameraError: (String) -> Unit,
+    allowOutsideGeofence: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -354,8 +357,9 @@ private fun CameraPreviewWithShutter(
     // Fail-closed: the shutter needs a fresh inside-the-fence fix. `null`
     // (no fix yet) no longer passes — the authoritative re-check in
     // PresensiCameraViewModel is the final gate, this just prevents a
-    // doomed tap before the chip has a reading.
-    val shutterEnabled = !isLoading && isWithin == true
+    // doomed tap before the chip has a reading. Larkam end-of-run selfies
+    // are the exception: the run may legally end anywhere.
+    val shutterEnabled = !isLoading && (allowOutsideGeofence || isWithin == true)
 
     // ImageCapture remembers across recompositions
     val imageCapture = remember { ImageCapture.Builder().build() }

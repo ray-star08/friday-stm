@@ -159,6 +159,26 @@ class PresensiCameraViewModelTest {
         }
     }
 
+    @Test fun `Larkam selfie may be captured outside the school fence`() = runTest {
+        location.set(LocationFix(SCHOOL_LATITUDE + 0.03, SCHOOL_LONGITUDE, false))
+        val run = com.gynda.fridaystm.data.model.LarkamCapture(0.12, 139, listOf(mapOf("lat" to SCHOOL_LATITUDE, "lng" to SCHOOL_LONGITUDE)))
+        val intent = com.gynda.fridaystm.util.LarkamCaptureIntent("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", user.uid, time.today(), run)
+        val vm = PresensiCameraViewModel(repo, location, auth, time, processingDispatcher = dispatcher, larkamIntent = intent, requiresLarkamIntent = true)
+        vm.onPhotoCaptured(BitmapCapturedPhoto(bitmap()))
+        advanceUntilIdle()
+        assertEquals(run, repo.drafts.single().larkam)
+        assertTrue(vm.uiState.value is PresensiCameraUiState.Success)
+    }
+
+    @Test fun `ordinary presensi photo outside the fence is still rejected`() = runTest {
+        location.set(LocationFix(SCHOOL_LATITUDE + 0.03, SCHOOL_LONGITUDE, false))
+        val vm = vm()
+        vm.onPhotoCaptured(BitmapCapturedPhoto(bitmap()))
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value is PresensiCameraUiState.Error)
+        assertTrue(repo.drafts.isEmpty())
+    }
+
     @Test fun `retaking a failed Larkam photo gets a fresh identity and preserves finished run`() = runTest {
         val run = com.gynda.fridaystm.data.model.LarkamCapture(1.2, 400)
         val intent = com.gynda.fridaystm.util.LarkamCaptureIntent("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", user.uid, time.today(), run)
