@@ -2,12 +2,16 @@ package com.gynda.fridaystm.data.repository
 
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.Query
 import com.gynda.fridaystm.data.model.PresensiRecord
 import com.gynda.fridaystm.util.FirestoreCollections
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -67,19 +71,42 @@ class FirebasePresensiRepository(
         Unit
     }
 
+    /**
+     * Streams the merged selfie evidence of [userId]: preset photos
+     * (`presensi_records`) plus Larkam end-of-run selfies (`larkam_records`),
+     * newest first. Both collections share [PresensiRecord]'s shape; the merge
+     * sorts client-side so no (userId, timestamp) composite index is needed.
+     */
     override fun getPresensiHistory(userId: String): Flow<Result<List<PresensiRecord>>> = callbackFlow {
-        val query: Query = firestore.collection(FirestoreCollections.PRESENSI_RECORDS)
-            .whereEqualTo("userId", userId)
-            .orderBy("timestamp", Query.Direction.DESCENDING)
+        val byCollection = MutableStateFlow<Map<String, List<PresensiRecord>>>(emptyMap())
 
-        val registration = query.addSnapshotListener { snapshot, error ->
-            if (error != null) {
-                trySend(Result.failure(error))
-                return@addSnapshotListener
-            }
-            val list = snapshot?.toObjects(PresensiRecord::class.java).orEmpty()
-            trySend(Result.success(list))
+        val registrations = listOf(
+            FirestoreCollections.PRESENSI_RECORDS,
+            FirestoreCollections.LARKAM_RECORDS,
+        ).map { collection ->
+            firestore.collection(collection)
+                .whereEqualTo("userId", userId)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        trySend(Result.failure(error))
+                        return@addSnapshotListener
+                    }
+                    byCollection.update { current ->
+                        current + (collection to snapshot?.toObjects(PresensiRecord::class.java).orEmpty())
+                    }
+                }
         }
-        awaitClose { registration.remove() }
+
+        val merger = launch {
+            byCollection
+                .map { lists -> lists.values.flatten().sortedByDescending { record -> record.timestamp } }
+                .distinctUntilChanged()
+                .collect { merged -> trySend(Result.success(merged)) }
+        }
+
+        awaitClose {
+            registrations.forEach { it.remove() }
+            merger.cancel()
+        }
     }
 }
